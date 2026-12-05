@@ -8,6 +8,11 @@
 # pods, touch RBAC or change cluster-scoped resources. A script step that
 # needs more fails as a permissions error.
 #
+# This is not the whole limit. Patching a deployment changes what its pods
+# run, mount and run as (image, command, volumes, Secrets, service account),
+# so a merged script can reach whatever those pods can. The approval of each
+# script is the real limit; see README.md.
+#
 # Cluster-wide (default): kubectl apply -f setup/k8s-remediator.yaml
 #
 # Only some namespaces: apply the ClusterRole alone, then bind it in each

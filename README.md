@@ -10,9 +10,13 @@ cluster and reports the result to DataAgent.
   only from this repo's `dataagent-remediation` environment, on the default
   branch.
 - DataAgent's GitHub App can open and close PRs here. It cannot merge them.
-- What a script can do in your cluster is bounded by one ClusterRole you
-  apply (`setup/k8s-remediator.yaml`): change deployments and statefulsets,
-  never delete, read Secrets or exec into pods.
+- The workflow's Kubernetes access is one ClusterRole you apply
+  (`setup/k8s-remediator.yaml`): it can change deployments and statefulsets,
+  and cannot delete, read Secrets or exec into pods itself. Changing a
+  deployment still changes what its pods run, mount and run as, including
+  which Secrets and service account they get. So a merged script can reach
+  whatever those pods can, and **your review is the real limit**: approve a
+  script only after reading each command.
 
 Create your own copy with **Use this template**. DataAgent's onboarding wizard
 (Integrations, GitHub) walks through the steps below and checks each one.
@@ -24,8 +28,9 @@ Create your own copy with **Use this template**. DataAgent's onboarding wizard
 | `.dataagent/repo.yaml` | Marks the repo for DataAgent. Its settings are written by DataAgent's setup PR |
 | `.github/workflows/dataagent-remediate.yml` | Runs each merged script, once |
 | `.github/workflows/dataagent-validate.yml` | Read-only connection check, run by DataAgent while connecting, or by you |
+| `.github/actions/install-dataagent-cli/action.yml` | The pinned DataAgent CLI version and its sha256 hashes, used by both workflows |
 | `.github/dependabot.yml` | Keeps the workflows' pinned third-party actions current |
-| `setup/k8s-remediator.yaml` | The ClusterRole that bounds what a script can do |
+| `setup/k8s-remediator.yaml` | The ClusterRole that is the workflow's whole Kubernetes access |
 | `incidents/<incident>/<plan>/incident.yaml` | DataAgent's record of the incident. Don't edit it |
 | `incidents/<incident>/<plan>/remediate.sh` | The script. You may edit, delete or add steps in the PR |
 
@@ -214,7 +219,8 @@ workload and opens no PR for it either.
 ## Upgrading the DataAgent CLI
 
 The workflows install a pinned CLI version and check its download against
-sha256 hashes written in this repo, so a tampered release cannot run here.
+sha256 hashes written in this repo, so a release changed after you pinned it
+cannot run here.
 DataAgent's integration page says "CLI update available" when a newer
 version is needed. To upgrade:
 
@@ -231,9 +237,9 @@ version is needed. To upgrade:
 
    Compare them with the release's `checksums.txt`; they must match.
 3. In a PR, set `DATAAGENT_CLI_VERSION`, `DATAAGENT_CLI_SHA256_LINUX_AMD64`
-   and `DATAAGENT_CLI_SHA256_LINUX_ARM64` in **both**
-   `.github/workflows/dataagent-remediate.yml` and
-   `.github/workflows/dataagent-validate.yml`, then merge it.
+   and `DATAAGENT_CLI_SHA256_LINUX_ARM64` in
+   `.github/actions/install-dataagent-cli/action.yml`, then merge it. Both
+   workflows use that action.
 4. Run **DataAgent validate** to confirm.
 
 A wrong hash fails the install step with both hashes in the log, and nothing

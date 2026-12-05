@@ -27,16 +27,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  # The DataAgent CLI version this repo runs, and the sha256 of its Linux
-  # archives. The install step checks the download against these hashes, not
-  # against the release's own checksums.txt, so a tampered release cannot
-  # pass. To upgrade, follow README.md, "Upgrading the DataAgent CLI", and
-  # change the same three values in dataagent-validate.yml.
-  DATAAGENT_CLI_VERSION: "1.4.0"
-  DATAAGENT_CLI_SHA256_LINUX_AMD64: "8840be08531e92d54d52a91ee54c7ddc72039126203286bf96658efd7b1fc85a"
-  DATAAGENT_CLI_SHA256_LINUX_ARM64: "f33ec7c77f14ee52d46cc9ed3ed98afa9e9d6254ac946f2644f3389c29bba280"
-
 jobs:
   plan:
     name: Find merged scripts
@@ -158,26 +148,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the DataAgent CLI
-        run: |
-          case "$RUNNER_OS/$RUNNER_ARCH" in
-            Linux/X64) arch=amd64 want=$DATAAGENT_CLI_SHA256_LINUX_AMD64 ;;
-            Linux/ARM64) arch=arm64 want=$DATAAGENT_CLI_SHA256_LINUX_ARM64 ;;
-            *) echo "::error::Needs a Linux x64 or arm64 runner, not $RUNNER_OS/$RUNNER_ARCH."; exit 1 ;;
-          esac
-          archive="dataagent_${DATAAGENT_CLI_VERSION}_linux_${arch}.tar.gz"
-          install_dir="$RUNNER_TEMP/dataagent-cli"
-          mkdir -p "$install_dir"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$install_dir/$archive" \
-            "https://github.com/data-agent-co/homebrew-tap/releases/download/v${DATAAGENT_CLI_VERSION}/${archive}"
-          got=$(sha256sum "$install_dir/$archive" | cut -d' ' -f1)
-          if [ "$got" != "$want" ]; then
-            echo "::error::$archive has sha256 $got, but this workflow expects $want. Not installing it."
-            exit 1
-          fi
-          tar -xzf "$install_dir/$archive" -C "$install_dir" dataagent
-          echo "$install_dir" >> "$GITHUB_PATH"
-          "$install_dir/dataagent" version
+        uses: ./.github/actions/install-dataagent-cli
 
       - name: Assume the AWS role
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -221,26 +192,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the DataAgent CLI
-        run: |
-          case "$RUNNER_OS/$RUNNER_ARCH" in
-            Linux/X64) arch=amd64 want=$DATAAGENT_CLI_SHA256_LINUX_AMD64 ;;
-            Linux/ARM64) arch=arm64 want=$DATAAGENT_CLI_SHA256_LINUX_ARM64 ;;
-            *) echo "::error::Needs a Linux x64 or arm64 runner, not $RUNNER_OS/$RUNNER_ARCH."; exit 1 ;;
-          esac
-          archive="dataagent_${DATAAGENT_CLI_VERSION}_linux_${arch}.tar.gz"
-          install_dir="$RUNNER_TEMP/dataagent-cli"
-          mkdir -p "$install_dir"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$install_dir/$archive" \
-            "https://github.com/data-agent-co/homebrew-tap/releases/download/v${DATAAGENT_CLI_VERSION}/${archive}"
-          got=$(sha256sum "$install_dir/$archive" | cut -d' ' -f1)
-          if [ "$got" != "$want" ]; then
-            echo "::error::$archive has sha256 $got, but this workflow expects $want. Not installing it."
-            exit 1
-          fi
-          tar -xzf "$install_dir/$archive" -C "$install_dir" dataagent
-          echo "$install_dir" >> "$GITHUB_PATH"
-          "$install_dir/dataagent" version
+        uses: ./.github/actions/install-dataagent-cli
 
       - name: Report runs that never finished
         env:
