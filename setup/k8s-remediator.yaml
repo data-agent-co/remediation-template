@@ -1,0 +1,53 @@
+# What a merged remediation script may do in the cluster.
+#
+# The CloudFormation stack maps the workflow's IAM role to the Kubernetes group
+# dataagent-remediator and gives it nothing else, so this ClusterRole is the
+# whole of its Kubernetes access. It can read workloads and change
+# deployments and statefulsets (rollout restart and undo, set image, set env,
+# scale). It cannot delete anything, read Secrets or ConfigMaps, exec into
+# pods, touch RBAC or change cluster-scoped resources. A script step that
+# needs more fails as a permissions error.
+#
+# Cluster-wide (default): kubectl apply -f setup/k8s-remediator.yaml
+#
+# Only some namespaces: apply the ClusterRole alone, then bind it in each
+# namespace (see README.md, "Kubernetes access"):
+#   kubectl apply -f setup/k8s-remediator.yaml -l app.kubernetes.io/component=rules
+#   kubectl create rolebinding dataagent-remediator -n <namespace> \
+#     --clusterrole=dataagent-remediator --group=dataagent-remediator
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dataagent-remediator
+  labels:
+    app.kubernetes.io/part-of: dataagent-remediation
+    app.kubernetes.io/component: rules
+rules:
+  - apiGroups: [""]
+    resources: [pods, events, services]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, replicasets, deployments/scale, statefulsets/scale]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, statefulsets, deployments/scale, statefulsets/scale]
+    verbs: [patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dataagent-remediator
+  labels:
+    app.kubernetes.io/part-of: dataagent-remediation
+    app.kubernetes.io/component: cluster-wide-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: dataagent-remediator
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: dataagent-remediator

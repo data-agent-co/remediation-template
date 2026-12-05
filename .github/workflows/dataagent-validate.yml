@@ -1,0 +1,160 @@
+# Checks that this repo can reach your cluster, without changing anything.
+#
+# DataAgent dispatches it while you connect the repo, and you can run it
+# yourself from the Actions tab. It assumes the same role as the remediate
+# workflow, from the same environment, reads what the role may do in the
+# cluster and reports it to DataAgent. See README.md.
+name: DataAgent validate
+
+on:
+  workflow_dispatch:
+    inputs:
+      namespace:
+        description: >-
+          Namespace to check access in. Leave empty to check all namespaces,
+          as for the cluster-wide binding.
+        required: false
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Keep these three equal to the values in dataagent-remediate.yml.
+  DATAAGENT_CLI_VERSION: "1.4.0"
+  DATAAGENT_CLI_SHA256_LINUX_AMD64: "8840be08531e92d54d52a91ee54c7ddc72039126203286bf96658efd7b1fc85a"
+  DATAAGENT_CLI_SHA256_LINUX_ARM64: "f33ec7c77f14ee52d46cc9ed3ed98afa9e9d6254ac946f2644f3389c29bba280"
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ${{ vars.DATAAGENT_RUNNER || 'ubuntu-latest' }}
+    environment: dataagent-remediation
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read .dataagent/repo.yaml
+        id: settings
+        run: |
+          file=.dataagent/repo.yaml
+          read_setting() { yq ".$1 // \"\"" "$file"; }
+          if [ "$(read_setting kind)" != dataagent-incidents ]; then
+            echo "::error file=$file::kind must be dataagent-incidents."
+            exit 1
+          fi
+          if [ "$(read_setting schema_version)" != 1 ]; then
+            echo "::error file=$file::schema_version $(read_setting schema_version) is not supported by this workflow (it supports 1)."
+            exit 1
+          fi
+          # Each value is checked against its shape before it is written as a
+          # step output, so a value cannot smuggle in a second output line.
+          check() {
+            local name=$1 pattern=$2 value
+            value=$(read_setting "$name")
+            if [ -z "$value" ]; then
+              echo "::error file=$file::$name is empty. Merge DataAgent's setup PR first."
+              exit 1
+            fi
+            if ! [[ $value =~ $pattern ]]; then
+              echo "::error file=$file::$name is not valid: $value"
+              exit 1
+            fi
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+          }
+          check role_arn '^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$'
+          check eks_cluster '^[0-9A-Za-z][A-Za-z0-9_-]{0,99}$'
+          check aws_region '^[a-z]{2}(-[a-z]+)+-[0-9]+$'
+          check api_url '^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$'
+
+      - name: Install the DataAgent CLI
+        run: |
+          case "$RUNNER_OS/$RUNNER_ARCH" in
+            Linux/X64) arch=amd64 want=$DATAAGENT_CLI_SHA256_LINUX_AMD64 ;;
+            Linux/ARM64) arch=arm64 want=$DATAAGENT_CLI_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::Needs a Linux x64 or arm64 runner, not $RUNNER_OS/$RUNNER_ARCH."; exit 1 ;;
+          esac
+          archive="dataagent_${DATAAGENT_CLI_VERSION}_linux_${arch}.tar.gz"
+          install_dir="$RUNNER_TEMP/dataagent-cli"
+          mkdir -p "$install_dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$install_dir/$archive" \
+            "https://github.com/data-agent-co/homebrew-tap/releases/download/v${DATAAGENT_CLI_VERSION}/${archive}"
+          got=$(sha256sum "$install_dir/$archive" | cut -d' ' -f1)
+          if [ "$got" != "$want" ]; then
+            echo "::error::$archive has sha256 $got, but this workflow expects $want. Not installing it."
+            exit 1
+          fi
+          tar -xzf "$install_dir/$archive" -C "$install_dir" dataagent
+          echo "$install_dir" >> "$GITHUB_PATH"
+          "$install_dir/dataagent" version
+
+      - name: Assume the AWS role
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ steps.settings.outputs.role_arn }}
+          aws-region: ${{ steps.settings.outputs.aws_region }}
+          role-session-name: dataagent-validate-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Write a kubeconfig
+        env:
+          EKS_CLUSTER: ${{ steps.settings.outputs.eks_cluster }}
+          AWS_REGION: ${{ steps.settings.outputs.aws_region }}
+        run: |
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION" --kubeconfig "$RUNNER_TEMP/kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      # For people reading this run's log. The answers are printed as the
+      # cluster gives them, never judged here: DataAgent decides what passes,
+      # from the answers the CLI sends in the next step.
+      - name: Show what the role may do
+        env:
+          NAMESPACE: ${{ inputs.namespace }}
+        run: |
+          if [ -z "$NAMESPACE" ]; then
+            scope=(--all-namespaces)
+          elif [[ $NAMESPACE =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
+            scope=(--namespace "$NAMESPACE")
+          else
+            echo "::error::$NAMESPACE is not a namespace name."
+            exit 1
+          fi
+          {
+            echo "| Question | Answer |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ask() {
+            local answer
+            # can-i prints yes or no and exits 1 on no; anything else on
+            # stdout or stderr is an error worth seeing as it is.
+            answer=$(kubectl auth can-i "$@" "${scope[@]}" 2>&1) || true
+            printf '%-55s %s\n' "can-i $*" "$answer"
+            # A pipe in an error message would end the table cell early.
+            echo "| can-i $* | ${answer//|/\\|} |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          for resource in pods events services deployments.apps statefulsets.apps replicasets.apps; do
+            for verb in get list watch; do ask "$verb" "$resource"; done
+          done
+          for resource in deployments.apps statefulsets.apps; do
+            for verb in patch update; do
+              ask "$verb" "$resource"
+              ask "$verb" "$resource" --subresource=scale
+            done
+          done
+          ask delete pods
+          ask get secrets
+          ask create pods --subresource=exec
+
+      - name: Report to DataAgent
+        env:
+          DATAAGENT_API_URL: ${{ steps.settings.outputs.api_url }}
+          NAMESPACE: ${{ inputs.namespace }}
+        run: dataagent remediate validate --namespace "$NAMESPACE"

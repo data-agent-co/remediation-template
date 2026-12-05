@@ -1,0 +1,13 @@
+# Keeps the third-party actions the workflows pin by commit SHA current.
+# A Dependabot PR changes a workflow, so it needs the same review as any other
+# change to this repo.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Waits a week after a release before proposing it, so a compromised
+    # release is more likely to be caught and pulled before it reaches here.
+    cooldown:
+      default-days: 7

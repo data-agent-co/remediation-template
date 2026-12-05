@@ -1,0 +1,11 @@
+# Marks this repo as a DataAgent incidents repo; DataAgent finds the repo by
+# this file. Do not change kind or schema_version.
+kind: dataagent-incidents
+schema_version: 1
+
+# DataAgent's setup PR fills these in while you connect the repo. The
+# workflows refuse to run while any of them is empty.
+role_arn: ""     # IAM role the workflows assume: the CloudFormation stack's RoleArn output
+eks_cluster: ""  # EKS cluster name
+aws_region: ""   # the cluster's AWS region
+api_url: ""      # DataAgent API the workflows report to
