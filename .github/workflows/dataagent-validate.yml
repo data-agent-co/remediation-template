@@ -9,10 +9,11 @@ name: DataAgent validate
 on:
   workflow_dispatch:
     inputs:
-      namespace:
+      namespaces:
         description: >-
-          Namespace to check access in. Leave empty to check all namespaces,
-          as for the cluster-wide binding.
+          Comma-separated namespaces to check access in, as for the
+          namespaced binding. Leave empty to check all namespaces, as for the
+          cluster-wide binding.
         required: false
         default: ""
 
@@ -117,28 +118,36 @@ jobs:
       # from the answers the CLI sends in the next step.
       - name: Show what the role may do
         env:
-          NAMESPACE: ${{ inputs.namespace }}
+          NAMESPACES: ${{ inputs.namespaces }}
         run: |
-          if [ -z "$NAMESPACE" ]; then
-            scope=(--all-namespaces)
-          elif [[ $NAMESPACE =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
-            scope=(--namespace "$NAMESPACE")
+          scopes=()
+          if [ -z "$NAMESPACES" ]; then
+            scopes=(--all-namespaces)
           else
-            echo "::error::$NAMESPACE is not a namespace name."
-            exit 1
+            IFS=, read -ra names <<< "$NAMESPACES"
+            for name in "${names[@]}"; do
+              name=${name// /}
+              if ! [[ $name =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
+                echo "::error::'$name' is not a namespace name."
+                exit 1
+              fi
+              scopes+=("--namespace=$name")
+            done
           fi
           {
-            echo "| Question | Answer |"
-            echo "|---|---|"
+            echo "| Scope | Question | Answer |"
+            echo "|---|---|---|"
           } >> "$GITHUB_STEP_SUMMARY"
           ask() {
-            local answer
-            # can-i prints yes or no and exits 1 on no; anything else on
-            # stdout or stderr is an error worth seeing as it is.
-            answer=$(kubectl auth can-i "$@" "${scope[@]}" 2>&1) || true
-            printf '%-55s %s\n' "can-i $*" "$answer"
-            # A pipe in an error message would end the table cell early.
-            echo "| can-i $* | ${answer//|/\\|} |" >> "$GITHUB_STEP_SUMMARY"
+            local scope answer
+            for scope in "${scopes[@]}"; do
+              # can-i prints yes or no and exits 1 on no; anything else on
+              # stdout or stderr is an error worth seeing as it is.
+              answer=$(kubectl auth can-i "$@" "$scope" 2>&1) || true
+              printf '%-28s %-55s %s\n' "$scope" "can-i $*" "$answer"
+              # A pipe in an error message would end the table cell early.
+              echo "| $scope | can-i $* | ${answer//|/\\|} |" >> "$GITHUB_STEP_SUMMARY"
+            done
           }
           for resource in pods events services deployments.apps statefulsets.apps replicasets.apps; do
             for verb in get list watch; do ask "$verb" "$resource"; done
@@ -153,8 +162,9 @@ jobs:
           ask get secrets
           ask create pods --subresource=exec
 
+      # The CLI reads api_url and the cluster from .dataagent/repo.yaml
+      # itself, asks the same questions, and sends the raw answers.
       - name: Report to DataAgent
         env:
-          DATAAGENT_API_URL: ${{ steps.settings.outputs.api_url }}
-          NAMESPACE: ${{ inputs.namespace }}
-        run: dataagent remediate validate --namespace "$NAMESPACE"
+          NAMESPACES: ${{ inputs.namespaces }}
+        run: dataagent remediate validate --namespaces "$NAMESPACES"
