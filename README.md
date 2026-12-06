@@ -77,13 +77,29 @@ it in the **cluster's region**. It creates:
 - an EKS access entry mapping that role to the Kubernetes group
   `dataagent-remediator`, with no EKS access policy.
 
-If your GitHub org has customised its OIDC subject claim (Settings, Actions,
-OIDC), the role refuses this repo's token. Set this repo back to the default
-subject format:
+The role trusts GitHub's immutable OIDC subject, which names this repo and
+your org by their numeric ids as well as their names (the link fills both
+in). A repo deleted and re-created under the same name gets a new id, so it
+cannot inherit the role.
+
+Every repo created since 2026-07-15 uses this subject by default. Check yours;
+the prefix must show both ids, like `repo:acme@123/incidents@456`:
 
 ```bash
-gh api -X PUT repos/<org>/<repo>/actions/oidc/customization/sub -F use_default=true
+gh api repos/<org>/<repo>/actions/oidc/customization/sub
 ```
+
+If it shows no ids (an older repo), or your org has customised its OIDC
+subject claim, the role refuses this repo's token. Set the repo to the default
+immutable subject:
+
+```bash
+gh api -X PUT repos/<org>/<repo>/actions/oidc/customization/sub \
+  -F use_default=true -F use_immutable_subject=true
+```
+
+**Renaming** the repo or the org changes the subject: update the stack with
+the new `GitHubOrg` or `GitHubRepo` afterwards, or the role refuses the token.
 
 ### 4. Kubernetes access
 
@@ -249,7 +265,7 @@ runs.
 
 | Symptom | Likely cause |
 |---|---|
-| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The job is not in the `dataagent-remediation` environment, runs on another branch, the stack was deployed for another org or repo name, or the org customised its OIDC subject claim (step 3) |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The job is not in the `dataagent-remediation` environment, runs on another branch, the stack was deployed for another org or repo (name or id), the repo or org was renamed since, or the repo does not use the default immutable OIDC subject (step 3) |
 | `No OpenIDConnect provider found` | The stack ran with `CreateGitHubOidcProvider=false` in an account without GitHub's provider |
 | `Incorrect token audience` | The account's existing GitHub provider does not list `sts.amazonaws.com` as a client ID: `aws iam add-client-id-to-open-id-connect-provider --open-id-connect-provider-arn <arn> --client-id sts.amazonaws.com` |
 | `Branch "x" is not allowed to deploy to dataagent-remediation` | Working as intended: only the default branch can use the environment |
